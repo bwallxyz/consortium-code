@@ -60,7 +60,7 @@ export const InstanceRoutes = (app?: Hono) =>
       "/instance/dispose",
       describeRoute({
         summary: "Dispose instance",
-        description: "Clean up and dispose the current OpenCode instance, releasing all resources.",
+        description: "Clean up and dispose the current Consortium Code instance, releasing all resources.",
         operationId: "instance.dispose",
         responses: {
           200: {
@@ -82,7 +82,7 @@ export const InstanceRoutes = (app?: Hono) =>
       "/path",
       describeRoute({
         summary: "Get paths",
-        description: "Retrieve the current working directory and related path information for the OpenCode instance.",
+        description: "Retrieve the current working directory and related path information for the Consortium Code instance.",
         operationId: "path.get",
         responses: {
           200: {
@@ -173,7 +173,7 @@ export const InstanceRoutes = (app?: Hono) =>
       "/command",
       describeRoute({
         summary: "List commands",
-        description: "Get a list of all available commands in the OpenCode system.",
+        description: "Get a list of all available commands in the Consortium Code system.",
         operationId: "command.list",
         responses: {
           200: {
@@ -195,7 +195,7 @@ export const InstanceRoutes = (app?: Hono) =>
       "/agent",
       describeRoute({
         summary: "List agents",
-        description: "Get a list of all available AI agents in the OpenCode system.",
+        description: "Get a list of all available AI agents in the Consortium Code system.",
         operationId: "app.agents",
         responses: {
           200: {
@@ -217,7 +217,7 @@ export const InstanceRoutes = (app?: Hono) =>
       "/skill",
       describeRoute({
         summary: "List skills",
-        description: "Get a list of all available skills in the OpenCode system.",
+        description: "Get a list of all available skills in the Consortium Code system.",
         operationId: "app.skills",
         responses: {
           200: {
@@ -295,11 +295,11 @@ export const InstanceRoutes = (app?: Hono) =>
           return c.json({ error: "Not Found" }, 404)
         }
       } else {
-        const response = await proxy(`https://app.opencode.ai${path}`, {
+        const response = await proxy(`https://app.consortium.dev${path}`, {
           ...c.req,
           headers: {
             ...c.req.raw.headers,
-            host: "app.opencode.ai",
+            host: "app.consortium.dev",
           },
         })
         const match = response.headers.get("content-type")?.includes("text/html")

@@ -550,7 +550,7 @@ export namespace ACP {
           "terminal-auth": {
             command: "opencode",
             args: ["auth", "login"],
-            label: "OpenCode Login",
+            label: "Consortium Code Login",
           },
         }
       }
@@ -575,7 +575,7 @@ export namespace ACP {
         },
         authMethods: [authMethod],
         agentInfo: {
-          name: "OpenCode",
+          name: "Consortium Code",
           version: Installation.VERSION,
         },
       }

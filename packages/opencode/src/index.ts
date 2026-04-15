@@ -35,6 +35,7 @@ import { JsonMigration } from "./storage/json-migration"
 import { Database } from "./storage/db"
 import { errorMessage } from "./util/error"
 import { PluginCommand } from "./cli/cmd/plug"
+import { AuthCommand, BillingCommand } from "./consortium/cli-commands"
 import { Heap } from "./cli/heap"
 
 process.on("unhandledRejection", (e) => {
@@ -63,7 +64,7 @@ function show(out: string) {
 
 const cli = yargs(args)
   .parserConfiguration({ "populate--": true })
-  .scriptName("opencode")
+  .scriptName("consortium-code")
   .wrap(100)
   .help("help", "show help")
   .alias("help", "h")
@@ -170,6 +171,8 @@ const cli = yargs(args)
   .command(SessionCommand)
   .command(PluginCommand)
   .command(DbCommand)
+  .command(AuthCommand)
+  .command(BillingCommand)
   .fail((msg, err) => {
     if (
       msg?.startsWith("Unknown argument") ||

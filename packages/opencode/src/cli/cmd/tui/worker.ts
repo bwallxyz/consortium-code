@@ -10,6 +10,8 @@ import { Bus } from "@/bus"
 import { GlobalBus } from "@/bus/global"
 import type { Event } from "@opencode-ai/sdk/v2"
 import { Flag } from "@/flag/flag"
+import { SessionPrompt } from "@/session/prompt"
+import { Session } from "@/session"
 import { setTimeout as sleep } from "node:timers/promises"
 import { writeHeapSnapshot } from "node:v8"
 import { WorkspaceID } from "@/control-plane/schema"
@@ -156,6 +158,36 @@ export const rpc = {
   },
   async setWorkspace(input: { workspaceID?: string }) {
     startEventStream({ directory: process.cwd(), workspaceID: input.workspaceID })
+  },
+  // Direct prompt injection — bypasses HTTP server/middleware for instant processing.
+  // Used by the Consortium bridge to inject web client messages.
+  async promptDirect(input: { text: string; sessionID?: string }) {
+    return Instance.provide({
+      directory: process.cwd(),
+      init: InstanceBootstrap,
+      fn: async () => {
+        let sessionID = input.sessionID as string | undefined
+        if (!sessionID) {
+          // Create a new session
+          const sessions = []
+          for await (const s of Session.list({})) sessions.push(s)
+          if (sessions.length > 0) {
+            sessionID = sessions[sessions.length - 1].id
+          } else {
+            const s = await Session.create(undefined)
+            sessionID = s.id
+          }
+        }
+        // Fire prompt — don't await the AI response, let Bus events handle it
+        SessionPrompt.prompt({
+          sessionID: sessionID as any,
+          parts: [{ type: "text" as const, text: input.text }],
+        }).catch((err) => {
+          Log.Default.error("promptDirect failed", { error: err instanceof Error ? err.message : err })
+        })
+        return { sessionID }
+      },
+    })
   },
   async shutdown() {
     Log.Default.info("worker shutting down")

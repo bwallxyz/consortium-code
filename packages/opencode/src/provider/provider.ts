@@ -56,6 +56,7 @@ import { GoogleAuth } from "google-auth-library"
 import { ProviderTransform } from "./transform"
 import { Installation } from "../installation"
 import { ModelID, ProviderID } from "./schema"
+import { consortiumLoader } from "./providers/consortium"
 
 export namespace Provider {
   const log = Log.create({ service: "provider" })
@@ -421,7 +422,7 @@ export namespace Provider {
           autoload: false,
           options: {
             headers: {
-              "HTTP-Referer": "https://opencode.ai/",
+              "HTTP-Referer": "https://consortium.dev/",
               "X-Title": "opencode",
             },
           },
@@ -431,7 +432,7 @@ export namespace Provider {
           autoload: false,
           options: {
             headers: {
-              "http-referer": "https://opencode.ai/",
+              "http-referer": "https://consortium.dev/",
               "x-title": "opencode",
             },
           },
@@ -530,7 +531,7 @@ export namespace Provider {
           autoload: false,
           options: {
             headers: {
-              "HTTP-Referer": "https://opencode.ai/",
+              "HTTP-Referer": "https://consortium.dev/",
               "X-Title": "opencode",
             },
           },
@@ -808,11 +809,12 @@ export namespace Provider {
           autoload: false,
           options: {
             headers: {
-              "HTTP-Referer": "https://opencode.ai/",
+              "HTTP-Referer": "https://consortium.dev/",
               "X-Title": "opencode",
             },
           },
         }),
+      consortium: consortiumLoader,
     }
   }
 

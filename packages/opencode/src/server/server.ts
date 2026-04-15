@@ -81,8 +81,8 @@ export namespace Server {
             )
               return input
 
-            // *.opencode.ai (https only, adjust if needed)
-            if (/^https:\/\/([a-z0-9-]+\.)*opencode\.ai$/.test(input)) {
+            // *.consortium.dev (https only, adjust if needed)
+            if (/^https:\/\/([a-z0-9-]+\.)*consortium\.dev$/.test(input)) {
               return input
             }
             if (opts?.cors?.includes(input)) {

@@ -16,6 +16,8 @@ import { win32DisableProcessedInput, win32InstallCtrlCGuard } from "./win32"
 import { TuiConfig } from "@/config/tui"
 import { Instance } from "@/project/instance"
 import { writeHeapSnapshot } from "v8"
+import { ConsortiumBridge, decodeBase64, type EncryptionVariant } from "@/consortium"
+import type { ConsortiumBridge as ConsortiumBridgeUI } from "./context/consortium"
 
 declare global {
   const OPENCODE_WORKER_PATH: string
@@ -41,11 +43,22 @@ function createWorkerFetch(client: RpcClient): typeof fetch {
   return fn as typeof fetch
 }
 
-function createEventSource(client: RpcClient): EventSource {
+type InjectableEventSource = EventSource & {
+  inject: (event: Event) => void
+}
+
+function createEventSource(client: RpcClient): InjectableEventSource {
+  const handlers: Array<(event: Event) => void> = []
   return {
-    on: (handler) => client.on<Event>("event", handler),
+    on: (handler) => {
+      handlers.push(handler)
+      return client.on<Event>("event", handler)
+    },
     setWorkspace: (workspaceID) => {
       void client.call("setWorkspace", { workspaceID })
+    },
+    inject: (event: Event) => {
+      for (const handler of handlers) handler(event)
     },
   }
 }
@@ -66,12 +79,12 @@ async function input(value?: string) {
 
 export const TuiThreadCommand = cmd({
   command: "$0 [project]",
-  describe: "start opencode tui",
+  describe: "start consortium-code tui",
   builder: (yargs) =>
     withNetworkOptions(yargs)
       .positional("project", {
         type: "string",
-        describe: "path to start opencode in",
+        describe: "path to start consortium-code in",
       })
       .option("model", {
         type: "string",
@@ -200,6 +213,311 @@ export const TuiThreadCommand = cmd({
         client.call("checkUpgrade", { directory: cwd }).catch(() => {})
       }, 1000).unref?.()
 
+      // --- Consortium bridge (optional) ---
+      // When launched by the Consortium CLI, CONSORTIUM_SESSION_ID is set.
+      // We create a ConsortiumBridge to relay TUI events bidirectionally.
+      let consortiumBridge: ConsortiumBridgeUI | undefined
+      let consortiumBridgeInstance: ConsortiumBridge | undefined
+      let busUnsubscribe: (() => void) | undefined
+      let sessionTrackingUnsubscribe: (() => void) | undefined
+      // Hoisted for cleanup in finally block (R-5)
+      const sentUserMessageIDs = new Set<string>()
+      const reasoningPartIDs = new Set<string>()
+      const webOriginatedTexts = new Set<string>()
+      const pendingBridgeMessages: Array<{ text: string; meta?: Record<string, unknown> }> = []
+      let bridgeProcessingState: "idle" | "processing" = "idle"
+
+      const consortiumSessionId = process.env.CONSORTIUM_SESSION_ID
+      const consortiumToken = process.env.CONSORTIUM_TOKEN
+      const consortiumServerUrl = process.env.CONSORTIUM_SERVER_URL
+      const consortiumEncryptionKey = process.env.CONSORTIUM_ENCRYPTION_KEY
+      const consortiumEncryptionVariant = (process.env.CONSORTIUM_ENCRYPTION_VARIANT ?? "dataKey") as EncryptionVariant
+      const consortiumMachineId = process.env.CONSORTIUM_MACHINE_ID
+
+      // Hoist flushing controls so they are accessible in the finally block
+      let flushTimer: ReturnType<typeof setInterval> | null = null
+      const stopFlushing = () => {
+        if (flushTimer) {
+          clearInterval(flushTimer)
+          flushTimer = null
+        }
+      }
+
+      if (consortiumSessionId && consortiumToken && consortiumServerUrl && consortiumEncryptionKey && consortiumMachineId) {
+        try {
+          const bridge = new ConsortiumBridge()
+          bridge.connect({
+            serverUrl: consortiumServerUrl,
+            token: consortiumToken,
+            sessionTag: consortiumSessionId,
+            machineId: consortiumMachineId,
+            cwd,
+            flavor: "consortium-code",
+            encryptionKey: decodeBase64(consortiumEncryptionKey),
+            encryptionVariant: consortiumEncryptionVariant,
+            sessionId: consortiumSessionId,
+          })
+          consortiumBridgeInstance = bridge
+
+          // Relay Bus events (from worker RPC) to the Consortium web/mobile clients.
+          //
+          // - User messages (typed in TUI) → sent as user bubbles in web chat
+          // - Assistant text → accumulated, sent as one message on step-finish
+          // - Tool calls → sent immediately
+          // - Reasoning/thinking → filtered out
+          // - Lifecycle → task_started/task_complete for thinking indicator
+          let pendingText = ""
+          const bridgeStartTime = Date.now()
+          // Sequential message queue — prevents concurrent promptDirect races (R-1, R-7)
+          type BridgeMessageState = "idle" | "processing"
+          let bridgeMessageState: BridgeMessageState = "idle"
+          let isFirstBridgeMessage = true
+          let hasUpdatedMetadata = false
+
+          const CHANGE_TITLE_INSTRUCTION = `Based on this message, generate a concise, specific chat session title (e.g., "Fix login validation bug", "Add dark mode toggle"). Output the title on a single line prefixed with "SESSION_TITLE: ". Do NOT use the project name. Do this exactly once.`
+
+          // Flush pending text to web client periodically for progressive rendering.
+          // This makes the web client show partial responses like the TUI does.
+          const startFlushing = () => {
+            if (flushTimer) return
+            flushTimer = setInterval(() => {
+              if (pendingText) {
+                bridge.sendAgentMessage({ type: "message", message: pendingText })
+                pendingText = ""
+              }
+            }, 1500)
+          }
+          const bridgeLog = (msg: string) => {
+            try {
+              const fs = require("fs"), p = require("path")
+              const logDir = p.join(process.env.CONSORTIUM_HOME_DIR || p.join(process.env.HOME || "/tmp", ".consortium"), "logs")
+              fs.appendFileSync(p.join(logDir, "bridge.log"), `[${new Date().toISOString()}] ${msg}\n`)
+            } catch {}
+          }
+
+          const handleEvent = (event: { type: string; properties: Record<string, unknown> }) => {
+            // Log ALL events to find what's actually coming through
+            bridgeLog(`EVENT: ${event.type}`)
+
+            // Send TUI-originated user messages to web client (skip old and web-originated ones)
+            if (event.type === "message.updated") {
+              const info = event.properties.info as { role?: string; id?: string; time?: { created?: number } } | undefined
+              if (!info || info.role !== "user" || !info.id) return
+              // Skip already-sent messages
+              if (sentUserMessageIDs.has(info.id)) return
+              sentUserMessageIDs.add(info.id)
+              // Skip old messages from before bridge started (prevents replaying history)
+              const createdAt = info.time?.created ?? 0
+              if (createdAt > 0 && createdAt < bridgeStartTime - 5000) return
+              // Fetch and relay only new TUI-originated messages
+              const sid = event.properties.sessionID as string
+              if (sid) {
+                client.call("fetch", {
+                  url: `http://opencode.internal/session/${sid}/message/${info.id}`,
+                  method: "GET",
+                  headers: {},
+                }).then((res: any) => {
+                  const msg = JSON.parse(res.body)
+                  const parts = msg?.parts ?? []
+                  const text = parts.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n")
+                  if (!text) return
+                  if (webOriginatedTexts.has(text)) { webOriginatedTexts.delete(text); return }
+                  bridge.sendUserMessage(text)
+                }).catch(() => {})
+              }
+              return
+            }
+
+            // Handle part updates
+            if (event.type === "message.part.updated") {
+              const part = event.properties.part as { type: string; id?: string; text?: string; [k: string]: unknown } | undefined
+              if (!part) return
+
+              // Track reasoning parts
+              if (part.type === "reasoning") {
+                if (part.id) reasoningPartIDs.add(part.id as string)
+                return
+              }
+              // Skip assistant text parts (handled by deltas)
+              if (part.type === "text") return
+              // step-start → thinking indicator
+              if (part.type === "step-start") {
+                bridge.sendTaskStarted()
+                bridge.sendThinking(true)
+                return
+              }
+              // step-finish → flush remaining text, stop flushing, stop thinking
+              if (part.type === "step-finish") {
+                stopFlushing()
+                if (pendingText) {
+                  bridge.sendAgentMessage({ type: "message", message: pendingText })
+                  pendingText = ""
+                }
+                // Clear memory Sets (R-5)
+                sentUserMessageIDs.clear()
+                reasoningPartIDs.clear()
+                webOriginatedTexts.clear()
+
+                // Send usage report (R-8)
+                const tokens = part.tokens as { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } } | undefined
+                if (tokens) {
+                  bridge.sendUsageReport({
+                    tokens: {
+                      total: (tokens.input ?? 0) + (tokens.output ?? 0) + (tokens.reasoning ?? 0),
+                      input: tokens.input ?? 0,
+                      output: tokens.output ?? 0,
+                    },
+                    cost: { total: 0, input: 0, output: 0 },
+                    usageMode: "managed",
+                  })
+                }
+
+                bridge.sendThinking(false)
+                bridge.sendTaskComplete()
+                return
+              }
+              // Tool calls sent immediately
+              bridge.relayMessagePart("assistant", part)
+              return
+            }
+
+            // Accumulate assistant text deltas and start periodic flushing
+            if (event.type === "message.part.delta") {
+              const delta = event.properties.delta as string | undefined
+              const field = event.properties.field as string | undefined
+              const partID = event.properties.partID as string | undefined
+              if (!delta || field !== "text") return
+              if (partID && reasoningPartIDs.has(partID)) return
+              pendingText += delta
+              startFlushing()
+              return
+            }
+
+            // Session errors
+            if (event.type === "session.error") {
+              stopFlushing()
+              if (pendingText) {
+                bridge.sendAgentMessage({ type: "message", message: pendingText })
+                pendingText = ""
+              }
+              bridge.sendThinking(false)
+              bridge.sendTaskComplete()
+              const error = event.properties.error as { message?: string } | undefined
+              if (error?.message) {
+                bridge.sendAgentMessage({ type: "message", message: `Error: ${error.message}` })
+              }
+            }
+          }
+
+          // Gate bridge RPCs on worker readiness.
+          // The worker emits "server.connected" once Instance.provide()
+          // (which runs InstanceBootstrap — DB, config, providers, LSP, etc.)
+          // has completed. Any fetch RPC sent before that blocks for the
+          // entire bootstrap duration (~10 s). We capture a promise here
+          // and await it before issuing any fetch calls.
+          let workerReadyResolve: () => void
+          const workerReady = new Promise<void>((resolve) => { workerReadyResolve = resolve })
+
+          busUnsubscribe = client.on<{ type: string; properties: Record<string, unknown> }>("event", (event) => {
+            if (event.type === "server.connected") workerReadyResolve()
+            try { handleEvent(event) } catch { /* best effort */ }
+          })
+          bridge.sendReady()
+
+          // Track the active opencode session from Bus events.
+          // When the TUI user types or the worker boots, session.created fires.
+          let activeSessionID: string | null = null
+
+          // Also listen for session events to track the active session (R-4)
+          sessionTrackingUnsubscribe = client.on<{ type: string; properties: Record<string, unknown> }>("event", (evt) => {
+            if (evt.type === "session.created" || evt.type === "session.updated") {
+              const sid = evt.properties.sessionID as string ?? evt.properties.id as string
+              if (sid) activeSessionID = sid
+            }
+          })
+
+          // No session pre-creation needed — promptDirect handles it internally
+
+          // --- Sequential message queue for web/mobile messages ---
+          // Processes one message at a time to prevent concurrent promptDirect races.
+          const processBridgeQueue = async () => {
+            if (bridgeMessageState === "processing") return
+            bridgeMessageState = "processing"
+
+            while (pendingBridgeMessages.length > 0) {
+              const current = pendingBridgeMessages.shift()!
+              webOriginatedTexts.add(current.text)
+
+              // Extract permission mode from meta (R-2)
+              if (current.meta?.permissionMode) {
+                const mode = current.meta.permissionMode as string
+                if (["default", "read-only", "safe-yolo", "yolo"].includes(mode)) {
+                  bridgeLog(`Permission mode from mobile: ${mode}`)
+                }
+              }
+
+              // Extract model preference from meta (R-2)
+              if (current.meta?.model !== undefined) {
+                bridgeLog(`Model preference from mobile: ${current.meta.model ?? "default"}`)
+              }
+
+              bridge.sendTaskStarted()
+              bridge.sendThinking(true)
+
+              // Append change_title instruction to first message (R-3)
+              let promptText = current.text
+              if (isFirstBridgeMessage) {
+                promptText = current.text + "\n\n" + CHANGE_TITLE_INSTRUCTION
+                isFirstBridgeMessage = false
+              }
+
+              await workerReady
+
+              try {
+                const res: any = await client.call("promptDirect" as any, { text: promptText, sessionID: activeSessionID })
+                if (res?.sessionID && !activeSessionID) activeSessionID = res.sessionID
+                bridgeLog(`promptDirect done, sessionID=${res?.sessionID}`)
+
+                // Update metadata with first message summary (R-9)
+                if (!hasUpdatedMetadata) {
+                  hasUpdatedMetadata = true
+                  bridge.updateMetadata({
+                    firstMessage: current.text.substring(0, 100),
+                  }).catch(() => {})
+                }
+              } catch (err: any) {
+                bridgeLog(`promptDirect error: ${err}`)
+                bridge.sendAgentMessage({ type: "message", message: "An error occurred while processing your request. Please try again." })
+                bridge.sendThinking(false)
+                bridge.sendTaskComplete()
+              }
+            }
+
+            bridgeMessageState = "idle"
+          }
+
+          bridge.onUserMessage(async (msg) => {
+            const text = msg.content?.text
+            if (!text) return
+            pendingBridgeMessages.push({ text, meta: msg.meta as Record<string, unknown> | undefined })
+            processBridgeQueue()
+          })
+
+          // TUI status bar adapter
+          consortiumBridge = {
+            status: () => bridge.isConnected ? "connected" : "connecting",
+            clients: () => 0,
+            sessionId: () => consortiumSessionId || null,
+            tier: () => "free",
+            on: () => () => {},
+            approvePermission: () => {},
+            denyPermission: () => {},
+          }
+        } catch (err) {
+          console.error("[ConsortiumBridge] Failed:", errorMessage(err))
+        }
+      }
+
       try {
         await tui({
           url: transport.url,
@@ -212,6 +530,7 @@ export const TuiThreadCommand = cmd({
           directory: cwd,
           fetch: transport.fetch,
           events: transport.events,
+          bridge: consortiumBridge,
           args: {
             continue: args.continue,
             sessionID: args.session,
@@ -222,6 +541,15 @@ export const TuiThreadCommand = cmd({
           },
         })
       } finally {
+        if (busUnsubscribe) busUnsubscribe()
+        if (sessionTrackingUnsubscribe) sessionTrackingUnsubscribe()
+        stopFlushing()
+        // Clear memory Sets and queue on disposal (R-5)
+        sentUserMessageIDs.clear()
+        reasoningPartIDs.clear()
+        webOriginatedTexts.clear()
+        pendingBridgeMessages.length = 0
+        if (consortiumBridgeInstance) await consortiumBridgeInstance.dispose().catch(() => {})
         await stop()
       }
     } finally {

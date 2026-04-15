@@ -13,14 +13,28 @@ export const AcpCommand = cmd({
   command: "acp",
   describe: "start ACP (Agent Client Protocol) server",
   builder: (yargs) => {
-    return withNetworkOptions(yargs).option("cwd", {
-      describe: "working directory",
-      type: "string",
-      default: process.cwd(),
-    })
+    return withNetworkOptions(yargs)
+      .option("cwd", {
+        describe: "working directory",
+        type: "string",
+        default: process.cwd(),
+      })
+      .option("consortium-mode", {
+        describe:
+          "Run in Consortium-managed mode (preselect proxy, suppress unrelated UI)",
+        type: "boolean",
+        default: false,
+      })
   },
   handler: async (args) => {
     process.env.OPENCODE_CLIENT = "acp"
+
+    if (args.consortiumMode) {
+      process.env.OPENCODE_DEFAULT_PROVIDER = "consortium"
+      process.env.CONSORTIUM_MODE = "true"
+      log.info("Consortium mode enabled")
+    }
+
     await bootstrap(process.cwd(), async () => {
       const opts = await resolveNetworkOptions(args)
       const server = Server.listen(opts)

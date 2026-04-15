@@ -60,6 +60,9 @@ import { TuiConfigProvider, useTuiConfig } from "./context/tui-config"
 import { TuiConfig } from "@/config/tui"
 import { createTuiApi, TuiPluginRuntime, type RouteMap } from "./plugin"
 import { FormatError, FormatUnknownError } from "@/cli/error"
+import { ConsortiumProvider, useConsortium, type ConsortiumBridge } from "@tui/context/consortium"
+import { ConsortiumStatus } from "@tui/component/consortium-status"
+import { DialogConsortiumPermission } from "@tui/component/dialog-consortium-permission"
 
 async function getTerminalBackgroundColor(): Promise<"dark" | "light"> {
   // can't set raw mode if not a TTY
@@ -173,6 +176,7 @@ export function tui(input: {
   fetch?: typeof fetch
   headers?: RequestInit["headers"]
   events?: EventSource
+  bridge?: ConsortiumBridge
 }) {
   // promise to prevent immediate exit
   return new Promise<void>(async (resolve) => {
@@ -226,7 +230,11 @@ export function tui(input: {
                                       <FrecencyProvider>
                                         <PromptHistoryProvider>
                                           <PromptRefProvider>
-                                            <App onSnapshot={input.onSnapshot} />
+                                            <Show when={input.bridge} fallback={<App onSnapshot={input.onSnapshot} />}>
+                                              <ConsortiumProvider bridge={input.bridge!}>
+                                                <App onSnapshot={input.onSnapshot} />
+                                              </ConsortiumProvider>
+                                            </Show>
                                           </PromptRefProvider>
                                         </PromptHistoryProvider>
                                       </FrecencyProvider>
@@ -353,24 +361,24 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     if (!terminalTitleEnabled() || Flag.OPENCODE_DISABLE_TERMINAL_TITLE) return
 
     if (route.data.type === "home") {
-      renderer.setTerminalTitle("OpenCode")
+      renderer.setTerminalTitle("Consortium Code")
       return
     }
 
     if (route.data.type === "session") {
       const session = sync.session.get(route.data.sessionID)
       if (!session || SessionApi.isDefaultTitle(session.title)) {
-        renderer.setTerminalTitle("OpenCode")
+        renderer.setTerminalTitle("Consortium Code")
         return
       }
 
       const title = session.title.length > 40 ? session.title.slice(0, 37) + "..." : session.title
-      renderer.setTerminalTitle(`OC | ${title}`)
+      renderer.setTerminalTitle(`CC | ${title}`)
       return
     }
 
     if (route.data.type === "plugin") {
-      renderer.setTerminalTitle(`OC | ${route.data.id}`)
+      renderer.setTerminalTitle(`CC | ${route.data.id}`)
     }
   })
 
@@ -708,7 +716,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
       title: "Open docs",
       value: "docs.open",
       onSelect: () => {
-        open("https://opencode.ai/docs").catch(() => {})
+        open("https://consortium.dev/docs").catch(() => {})
         dialog.clear()
       },
       category: "System",
@@ -828,6 +836,21 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     })
   })
 
+  // Consortium bridge: auto-navigate to session when a new session is created
+  // and we're still on the home screen. This handles web-originated prompts
+  // that create a session via the internal API.
+  if (process.env.CONSORTIUM_SESSION_ID) {
+    // Auto-navigate to session when a user message arrives (from web or TUI)
+    sdk.event.on("message.updated" as any, (evt: any) => {
+      const props = evt.properties ?? evt
+      const info = props.info
+      const sessionID = props.sessionID ?? info?.sessionID
+      if (info?.role === "user" && sessionID && route.data.type === "home") {
+        route.navigate({ type: "session", sessionID })
+      }
+    })
+  }
+
   sdk.event.on("session.deleted", (evt) => {
     if (route.data.type === "session" && route.data.sessionID === evt.properties.info.id) {
       route.navigate({ type: "home" })
@@ -891,7 +914,7 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
     await DialogAlert.show(
       dialog,
       "Update Complete",
-      `Successfully updated to OpenCode v${result.data.version}. Please restart the application.`,
+      `Successfully updated to Consortium Code v${result.data.version}. Please restart the application.`,
     )
 
     exit()
@@ -936,6 +959,28 @@ function App(props: { onSnapshot?: () => Promise<string[]> }) {
       {plugin()}
       <TuiPluginRuntime.Slot name="app" />
       <StartupLoading ready={ready} />
+      <ConsortiumStatusBar />
     </box>
   )
+}
+
+/**
+ * Wraps ConsortiumStatus so it only renders when a ConsortiumProvider is present.
+ * Catches the missing-context error to make the component a harmless no-op
+ * when running without a Consortium bridge (vanilla opencode mode).
+ */
+function ConsortiumStatusBar() {
+  try {
+    const consortium = useConsortium()
+    // Wire permission requests from Consortium → dialog system
+    const dialog = useDialog()
+    createEffect(() => {
+      const req = consortium.pendingPermission()
+      if (!req) return
+      dialog.replace(() => <DialogConsortiumPermission request={req} />)
+    })
+    return <ConsortiumStatus />
+  } catch {
+    return <></>
+  }
 }
