@@ -52,6 +52,7 @@ import {
 import { MessageTimeline } from "@/pages/session/message-timeline"
 import { type DiffStyle, SessionReviewTab, type SessionReviewTabProps } from "@/pages/session/review-tab"
 import { useSessionLayout } from "@/pages/session/session-layout"
+import { getWorkspaceZoom } from "@/context/workspace-zoom"
 import { syncSessionModel } from "@/pages/session/session-model-helpers"
 import { SessionSidePanel } from "@/pages/session/session-side-panel"
 import { TerminalPanel } from "@/pages/session/terminal-panel"
@@ -1932,6 +1933,7 @@ export default function Page() {
           }}
           style={{
             width: sessionPanelWidth(),
+            zoom: getWorkspaceZoom(params.dir),
           }}
         >
           <div class="flex-1 min-h-0 overflow-hidden">

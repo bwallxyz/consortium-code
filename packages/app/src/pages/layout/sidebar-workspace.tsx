@@ -18,6 +18,14 @@ import { useGlobalSync } from "@/context/global-sync"
 import { useLanguage } from "@/context/language"
 import { NewSessionItem, SessionItem, SessionSkeleton } from "./sidebar-items"
 import { childMapByParent, sortedRootSessions, workspaceKey } from "./helpers"
+import {
+  DEFAULT_ZOOM,
+  getWorkspaceZoom,
+  resetWorkspaceZoom,
+  zoomIn as zoomInWorkspace,
+  zoomOut as zoomOutWorkspace,
+  ZOOM_LEVELS,
+} from "@/context/workspace-zoom"
 
 type InlineEditorComponent = (props: {
   id: string
@@ -155,6 +163,8 @@ const WorkspaceActions = (props: {
   setHoverSession: WorkspaceSidebarContext["setHoverSession"]
   clearHoverProjectSoon: WorkspaceSidebarContext["clearHoverProjectSoon"]
   navigateToNewSession: () => void
+  zoomLevel: Accessor<number>
+  zoomKey: string
 }): JSX.Element => (
   <div
     class="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5 transition-opacity"
@@ -210,6 +220,28 @@ const WorkspaceActions = (props: {
             onSelect={() => props.showDeleteWorkspaceDialog(props.root, props.directory)}
           >
             <DropdownMenu.ItemLabel>{props.language.t("common.delete")}</DropdownMenu.ItemLabel>
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator />
+          <DropdownMenu.Item
+            disabled={props.zoomLevel() >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1]}
+            onSelect={() => zoomInWorkspace(props.zoomKey)}
+            closeOnSelect={false}
+          >
+            <DropdownMenu.ItemLabel>{props.language.t("workspace.zoom.in")}</DropdownMenu.ItemLabel>
+            <span class="ml-auto pl-3 text-12-regular text-text-weak">{Math.round(props.zoomLevel() * 100)}%</span>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item
+            disabled={props.zoomLevel() <= ZOOM_LEVELS[0]}
+            onSelect={() => zoomOutWorkspace(props.zoomKey)}
+            closeOnSelect={false}
+          >
+            <DropdownMenu.ItemLabel>{props.language.t("workspace.zoom.out")}</DropdownMenu.ItemLabel>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item
+            disabled={props.zoomLevel() === DEFAULT_ZOOM}
+            onSelect={() => resetWorkspaceZoom(props.zoomKey)}
+          >
+            <DropdownMenu.ItemLabel>{props.language.t("workspace.zoom.reset")}</DropdownMenu.ItemLabel>
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -431,6 +463,8 @@ export const SortableWorkspace = (props: {
                 setHoverSession={props.ctx.setHoverSession}
                 clearHoverProjectSoon={props.ctx.clearHoverProjectSoon}
                 navigateToNewSession={() => navigate(`/${slug()}/session`)}
+                zoomKey={slug()}
+                zoomLevel={() => getWorkspaceZoom(slug())}
               />
             </div>
           </div>

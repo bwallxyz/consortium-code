@@ -910,6 +910,9 @@ export const dict = {
   "session.delete.button": "Delete session",
 
   "workspace.new": "New workspace",
+  "workspace.zoom.in": "Zoom in",
+  "workspace.zoom.out": "Zoom out",
+  "workspace.zoom.reset": "Reset zoom",
   "workspace.type.local": "local",
   "workspace.type.sandbox": "sandbox",
   "workspace.create.failed.title": "Failed to create workspace",
