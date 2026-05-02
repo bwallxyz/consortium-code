@@ -87,6 +87,14 @@ import {
 } from "./layout/sidebar-workspace"
 import { ProjectDragOverlay, SortableProject, type ProjectSidebarContext } from "./layout/sidebar-project"
 import { SidebarContent } from "./layout/sidebar-shell"
+import {
+  DEFAULT_ZOOM,
+  getWorkspaceZoom,
+  resetWorkspaceZoom,
+  zoomIn as zoomInWorkspace,
+  zoomOut as zoomOutWorkspace,
+  ZOOM_LEVELS,
+} from "@/context/workspace-zoom"
 
 export default function Layout(props: ParentProps) {
   const [store, setStore, , ready] = persisted(
@@ -2199,6 +2207,30 @@ export default function Layout(props: ParentProps) {
                         <DropdownMenu.ItemLabel>
                           {language.t("sidebar.project.clearNotifications")}
                         </DropdownMenu.ItemLabel>
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Separator />
+                      <DropdownMenu.Item
+                        disabled={getWorkspaceZoom(slug()) >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1]}
+                        onSelect={() => zoomInWorkspace(slug())}
+                        closeOnSelect={false}
+                      >
+                        <DropdownMenu.ItemLabel>{language.t("workspace.zoom.in")}</DropdownMenu.ItemLabel>
+                        <span class="ml-auto pl-3 text-12-regular text-text-weak">
+                          {Math.round(getWorkspaceZoom(slug()) * 100)}%
+                        </span>
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Item
+                        disabled={getWorkspaceZoom(slug()) <= ZOOM_LEVELS[0]}
+                        onSelect={() => zoomOutWorkspace(slug())}
+                        closeOnSelect={false}
+                      >
+                        <DropdownMenu.ItemLabel>{language.t("workspace.zoom.out")}</DropdownMenu.ItemLabel>
+                      </DropdownMenu.Item>
+                      <DropdownMenu.Item
+                        disabled={getWorkspaceZoom(slug()) === DEFAULT_ZOOM}
+                        onSelect={() => resetWorkspaceZoom(slug())}
+                      >
+                        <DropdownMenu.ItemLabel>{language.t("workspace.zoom.reset")}</DropdownMenu.ItemLabel>
                       </DropdownMenu.Item>
                       <DropdownMenu.Separator />
                       <DropdownMenu.Item
