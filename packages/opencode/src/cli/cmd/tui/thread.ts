@@ -271,10 +271,7 @@ export const TuiThreadCommand = cmd({
           // Sequential message queue — prevents concurrent promptDirect races (R-1, R-7)
           type BridgeMessageState = "idle" | "processing"
           let bridgeMessageState: BridgeMessageState = "idle"
-          let isFirstBridgeMessage = true
           let hasUpdatedMetadata = false
-
-          const CHANGE_TITLE_INSTRUCTION = `Based on this message, generate a concise, specific chat session title (e.g., "Fix login validation bug", "Add dark mode toggle"). Output the title on a single line prefixed with "SESSION_TITLE: ". Do NOT use the project name. Do this exactly once.`
 
           // Flush pending text to web client periodically for progressive rendering.
           // This makes the web client show partial responses like the TUI does.
@@ -464,12 +461,7 @@ export const TuiThreadCommand = cmd({
               bridge.sendTaskStarted()
               bridge.sendThinking(true)
 
-              // Append change_title instruction to first message (R-3)
-              let promptText = current.text
-              if (isFirstBridgeMessage) {
-                promptText = current.text + "\n\n" + CHANGE_TITLE_INSTRUCTION
-                isFirstBridgeMessage = false
-              }
+              const promptText = current.text
 
               await workerReady
 
