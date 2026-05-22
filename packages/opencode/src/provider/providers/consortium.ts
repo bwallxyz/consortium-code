@@ -98,11 +98,24 @@ const MODEL_CATALOGUE: Record<string, ConsortiumModelDef> = {
     attachment: true,
     temperature: true,
   },
-  "llama-3.1-405b": {
-    name: "Llama 3.1 405B (Consortium)",
-    apiId: "meta-llama/llama-3.1-405b-instruct",
+  // ── Free Zen models ───────────────────────────────────────────────────
+  // Fallback list when GET /v1/models is unreachable. Source of truth is
+  // the server-side zenCatalogueSync cron (refreshes every 60s); keep
+  // this list to models opencode is currently sponsoring upstream.
+  "big-pickle": {
+    name: "Big Pickle (Consortium)",
+    apiId: "big-pickle",
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    limit: { context: 131_072, output: 4_096 },
+    limit: { context: 200_000, output: 8_192 },
+    reasoning: true,
+    attachment: false,
+    temperature: true,
+  },
+  "nemotron-3-super-free": {
+    name: "Nemotron 3 Super (Consortium)",
+    apiId: "nemotron-3-super-free",
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    limit: { context: 131_072, output: 8_192 },
     reasoning: false,
     attachment: false,
     temperature: true,
