@@ -32,6 +32,13 @@ export namespace Database {
     if (["latest", "beta"].includes(CHANNEL) || Flag.OPENCODE_DISABLE_CHANNEL_DB)
       return path.join(Global.Path.data, "opencode.db")
     const safe = CHANNEL.replace(/[^a-zA-Z0-9._-]/g, "-")
+    // Empty-channel guard: if CHANNEL is "" (which happens when the build
+    // pipeline runs against a detached-HEAD checkout and the script's
+    // fallback `git branch --show-current` returns nothing — see consortium
+    // PR landing this), the template would produce `opencode-.db`, a stray
+    // filename no downstream tool expects. Treat empty-after-sanitize the
+    // same as latest/beta and write to the canonical `opencode.db`.
+    if (safe.length === 0) return path.join(Global.Path.data, "opencode.db")
     return path.join(Global.Path.data, `opencode-${safe}.db`)
   }
 
