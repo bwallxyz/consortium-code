@@ -26,7 +26,7 @@ import {
 // ---------------------------------------------------------------------------
 
 const SERVER_URL = process.env.CONSORTIUM_SERVER_URL ?? "https://api.consortium-servers.com"
-const WEBAPP_URL = process.env.CONSORTIUM_WEBAPP_URL ?? "https://app.consortium.ai"
+const WEBAPP_URL = process.env.CONSORTIUM_WEBAPP_URL ?? "https://consortium.dev"
 
 // ---------------------------------------------------------------------------
 // Auth commands

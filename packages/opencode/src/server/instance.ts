@@ -295,11 +295,11 @@ export const InstanceRoutes = (app?: Hono) =>
           return c.json({ error: "Not Found" }, 404)
         }
       } else {
-        const response = await proxy(`https://app.consortium.dev${path}`, {
+        const response = await proxy(`https://consortium.dev${path}`, {
           ...c.req,
           headers: {
             ...c.req.raw.headers,
-            host: "app.consortium.dev",
+            host: "consortium.dev",
           },
         })
         const match = response.headers.get("content-type")?.includes("text/html")
