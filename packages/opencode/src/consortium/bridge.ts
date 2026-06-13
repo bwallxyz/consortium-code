@@ -121,6 +121,10 @@ export class ConsortiumBridge {
 
     this.socket.on("connect", () => {
       log("info", "Socket connected")
+      // (Re-)register session-scoped RPC methods. The server drops
+      // registrations when a socket disconnects, so this must run on every
+      // connect, not just the first one.
+      this.registerRpcMethods()
       // Flush buffered messages
       while (this.outboundBuffer.length > 0) {
         const buffered = this.outboundBuffer.shift()!
@@ -592,31 +596,57 @@ export class ConsortiumBridge {
   // Private — RPC handling
   // -------------------------------------------------------------------------
 
+  /**
+   * Register the session-scoped RPC methods this bridge serves with the
+   * server's RPC router. Without this, `rpc-call`s from web/mobile (abort,
+   * kill-session) never reach this socket — the server only forwards
+   * `rpc-request` to sockets that registered the method.
+   *
+   * Method names follow the platform convention used by consortium-cli's
+   * RpcHandlerManager: `${sessionId}:${method}`.
+   */
+  private registerRpcMethods(): void {
+    if (!this.socket) return
+    for (const method of ["abort", "kill-session"]) {
+      const prefixed = `${this.sessionId}:${method}`
+      this.socket
+        .emitWithAck("rpc-register", { method: prefixed })
+        .then(() => log("debug", `RPC registered: ${prefixed}`))
+        .catch((err: unknown) => log("warn", `RPC register failed: ${prefixed}`, err))
+    }
+  }
+
   private async handleRpcRequest(method: string, _params: string): Promise<string> {
+    // Responses must be encrypted with the session key — callers decrypt
+    // them with the same RpcHandlerManager wire format consortium-cli uses.
+    const respond = (result: unknown): string =>
+      encodeBase64(encrypt(this.encryptionKey, this.encryptionVariant, result))
+
     try {
-      // Strip session-scoped prefix if present (e.g., `<sessionId>/abort` -> `abort`).
-      const cleanMethod = method.includes("/") ? method.split("/").pop()! : method
+      // Strip the session-scoped prefix (`<sessionId>:abort` per the platform
+      // convention; accept legacy `/` separators too).
+      const cleanMethod = method.split(/[:/]/).pop()!
 
       switch (cleanMethod) {
         case "abort":
           if (this.rpcAbortHandler) {
             await this.rpcAbortHandler()
           }
-          return JSON.stringify({ ok: true })
+          return respond({ ok: true })
 
         case "kill-session":
           if (this.rpcKillHandler) {
             await this.rpcKillHandler()
           }
-          return JSON.stringify({ ok: true })
+          return respond({ ok: true })
 
         default:
           log("debug", `Unhandled RPC method: ${cleanMethod}`)
-          return JSON.stringify({ ok: false, error: `Unknown method: ${cleanMethod}` })
+          return respond({ ok: false, error: `Unknown method: ${cleanMethod}` })
       }
     } catch (err) {
       log("error", `RPC handler error for '${method}'`, err)
-      return JSON.stringify({ ok: false, error: "Internal error" })
+      return respond({ ok: false, error: "Internal error" })
     }
   }
 

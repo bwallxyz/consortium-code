@@ -495,6 +495,37 @@ export const TuiThreadCommand = cmd({
             processBridgeQueue()
           })
 
+          // Abort from web/mobile: stop the in-flight turn in the live TUI
+          // session and drop anything still queued from clients.
+          bridge.onAbort(async () => {
+            bridgeLog("RPC abort received")
+            pendingBridgeMessages.length = 0
+            stopFlushing()
+            if (pendingText) {
+              bridge.sendAgentMessage({ type: "message", message: pendingText })
+              pendingText = ""
+            }
+            bridge.sendThinking(false)
+            bridge.sendTurnAborted()
+            if (!activeSessionID) return
+            await workerReady
+            await client
+              .call("fetch", {
+                url: `http://opencode.internal/session/${activeSessionID}/abort`,
+                method: "POST",
+                headers: {},
+              })
+              .catch(() => {})
+          })
+
+          // Kill from web/mobile: tear the whole TUI down. dispose() sends
+          // the session-death event before the process exits.
+          bridge.onKillSession(async () => {
+            bridgeLog("RPC kill-session received")
+            await bridge.dispose().catch(() => {})
+            process.exit(0)
+          })
+
           // TUI status bar adapter
           consortiumBridge = {
             status: () => bridge.isConnected ? "connected" : "connecting",
