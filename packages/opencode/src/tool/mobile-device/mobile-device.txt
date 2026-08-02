@@ -1,0 +1,27 @@
+Control and observe a live mobile device (iOS simulator / Android emulator /
+connected physical device) surfaced by the Consortium daemon deviceHost.
+
+This is a TOOLSET of `mobile_*` verbs, not a single tool. Use them like Claude's
+computer-use loop: perform ONE action, observe the returned screenshot, then
+decide the next action.
+
+Observation model — screenshot-per-action: every state-changing verb
+(tap/swipe/touch_path/text/button/attach/open_url/launch) returns a FRESH
+screenshot of the device so you can see the result. Call `mobile_screenshot`
+any time you need a current view.
+
+Coordinates are NORMALIZED 0..1 of the device screen (NOT pixels):
+x=0 is the left edge, x=1 the right edge; y=0 the top, y=1 the bottom. The
+daemon maps 0..1 to real device points, so your taps are resolution-independent.
+Read a coordinate off the screenshot as a fraction of width/height.
+
+Typical flow:
+  mobile_list_devices -> mobile_boot (or pick an existing id) -> mobile_attach
+  -> mobile_screenshot -> mobile_tap/mobile_swipe/mobile_text -> observe -> ...
+  For a code change: mobile_build -> mobile_build_status (poll) ->
+  mobile_install -> mobile_launch -> observe.
+
+Permissions: controlling a device (taps, swipes, screenshots) asks for one-time
+consent per device. `mobile_build` and `mobile_open_url` follow the session's
+permission mode. If a managed policy disables mobile device tools, every verb
+refuses.
