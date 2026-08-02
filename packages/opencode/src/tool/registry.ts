@@ -25,6 +25,7 @@ import { CodeSearchTool } from "./codesearch"
 import { Flag } from "@/flag/flag"
 import { Log } from "@/util/log"
 import { LspTool } from "./lsp"
+import { MobileDeviceTools } from "./mobile-device"
 import { Truncate } from "./truncate"
 import { ApplyPatchTool } from "./apply_patch"
 import { Glob } from "../util/glob"
@@ -153,6 +154,11 @@ export namespace ToolRegistry {
       const lsp = yield* build(LspTool)
       const batch = yield* build(BatchTool)
       const plan = yield* build(PlanExitTool)
+      // Live mobile device preview tools (mobile_*). Present by default; the
+      // `disableMobileDeviceTools` kill-switch removes them entirely, and each
+      // tool also self-gates on per-device consent at call time.
+      const mobile = yield* Effect.forEach(MobileDeviceTools, build)
+      const mobileDisabled = process.env["CONSORTIUM_DISABLE_MOBILE_DEVICE_TOOLS"] === "1"
 
       const all = Effect.fn("ToolRegistry.all")(function* (custom: Tool.Info[]) {
         const cfg = yield* config.get()
@@ -177,6 +183,7 @@ export namespace ToolRegistry {
           ...(Flag.OPENCODE_EXPERIMENTAL_LSP_TOOL ? [lsp] : []),
           ...(cfg.experimental?.batch_tool === true ? [batch] : []),
           ...(Flag.OPENCODE_EXPERIMENTAL_PLAN_MODE && Flag.OPENCODE_CLIENT === "cli" ? [plan] : []),
+          ...(mobileDisabled ? [] : mobile),
           ...custom,
         ]
       })
